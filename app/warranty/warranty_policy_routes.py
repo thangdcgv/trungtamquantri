@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin/chinh-sach-bao-hanh", tags=["Warranty Policy"])
 
-DANH_SACH_LOAI_MAY = ["In phun", "In Laser", "In kim", "Cắt bế", "Máy Scan", "Thiết bị điện", "Thiết bị khác"]
+DANH_SACH_LOAI_MAY = ["In phun", "In Laser", "In kim", "Cắt bế", "Scan", "Thiết bị điện", "Thiết bị khác"]
 
 
 # =========================================================================
