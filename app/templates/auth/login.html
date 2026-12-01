@@ -87,7 +87,7 @@
             box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.25);
         }
 
-        button { 
+        button[type="submit"] { 
             width: 100%; 
             min-height: 48px; 
             padding: 0.75rem; 
@@ -98,29 +98,19 @@
             font-weight: 600; 
             font-size: 1rem; 
             cursor: pointer; 
-            transition: transform 0.1s ease, box-shadow 0.2s ease; 
+            transition: transform 0.1s ease, box-shadow 0.2s ease, opacity 0.2s ease; 
             margin-top: 0.5rem; 
             box-shadow: 0 4px 12px rgba(2, 132, 199, 0.3);
             -webkit-tap-highlight-color: transparent;
         }
 
-        button:active {
+        button[type="submit"]:active:not(:disabled) {
             transform: scale(0.98);
         }
 
-        .btn-secondary {
-            background: #334155;
-            box-shadow: none;
-            color: #cbd5e1;
-        }
-
-        .btn-secondary:hover {
-            background: #475569;
-        }
-
-        .btn-danger {
-            background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%);
-            box-shadow: 0 4px 12px rgba(220, 38, 38, 0.3);
+        button[type="submit"]:disabled {
+            opacity: 0.65;
+            cursor: not-allowed;
         }
 
         .error-msg { 
@@ -140,14 +130,16 @@
         .auth-actions {
             display: flex;
             justify-content: flex-end;
-            margin-top: 0.35rem;
-            margin-bottom: 0.5rem;
+            margin-top: 0.45rem;
+            margin-bottom: 0.25rem;
         }
+
         .auth-actions a {
             font-size: 0.8rem;
             color: #38bdf8;
             text-decoration: none;
         }
+
         .auth-actions a:hover {
             text-decoration: underline;
         }
@@ -156,49 +148,6 @@
             margin-top: 1.5rem;
             font-size: 0.75rem;
             color: #64748b;
-        }
-
-        /* --- STYLES MODAL CẢNH BÁO XUNG ĐỘT --- */
-        .modal-overlay {
-            position: fixed;
-            top: 0; left: 0; right: 0; bottom: 0;
-            background: rgba(15, 23, 42, 0.8);
-            backdrop-filter: blur(8px);
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            z-index: 1000;
-            padding: 1rem;
-            animation: fadeIn 0.2s ease-out;
-        }
-
-        .modal-card {
-            background: #1e293b;
-            border: 1px solid #475569;
-            border-radius: 20px;
-            padding: 1.5rem;
-            width: 100%;
-            max-width: 420px;
-            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.6);
-            text-align: center;
-        }
-
-        .modal-icon {
-            width: 52px;
-            height: 52px;
-            background: rgba(217, 119, 6, 0.15);
-            color: #f59e0b;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            margin: 0 auto 1rem auto;
-            font-size: 1.5rem;
-        }
-
-        @keyframes fadeIn {
-            from { opacity: 0; transform: scale(0.95); }
-            to { opacity: 1; transform: scale(1); }
         }
     </style>
 </head>
@@ -220,14 +169,17 @@
 
         <form id="loginForm" action="/auth/login" method="POST">
             <div class="form-group">
-                <label for="email">Tài khoản / Email</label>
+                <label for="identifier">Số điện thoại hoặc Email</label>
                 <input type="text" 
-                       id="email" 
-                       name="email" 
+                       id="identifier" 
+                       name="identifier" 
+                       value="{{ identifier or email or '' }}"
                        required 
-                       placeholder="Nhập tên tài khoản hoặc email"
-                       inputmode="email"
+                       placeholder="Nhập SĐT hoặc Email"
+                       inputmode="text"
                        autocapitalize="none"
+                       autocorrect="off"
+                       spellcheck="false"
                        autocomplete="username">
             </div>
             <div class="form-group">
@@ -242,7 +194,7 @@
                     <a href="/auth/forgot-password">Quên mật khẩu / Xin cấp lại?</a>
                 </div>
             </div>
-            <button type="submit">Đăng nhập</button>
+            <button type="submit" id="btnSubmit">Đăng nhập</button>
         </form>
 
         <div class="footer-text">
@@ -252,20 +204,37 @@
 
     <script>
         document.addEventListener('DOMContentLoaded', function() {
-            const emailInput = document.getElementById('email');
+            const identInput = document.getElementById('identifier');
             const loginForm = document.getElementById('loginForm');
+            const btnSubmit = document.getElementById('btnSubmit');
 
-            function appendDefaultDomain() {
-                let value = emailInput.value.trim().toLowerCase();
-                if (value !== '' && !value.includes('@')) {
-                    value += '@gmail.com';
+            function normalizeIdentifier() {
+                const value = identInput.value.trim();
+                if (!value || value.includes('@')) {
+                    identInput.value = value.toLowerCase();
+                    return;
                 }
-                emailInput.value = value;
+
+                // Nếu chuỗi chỉ gồm số (và ký tự định dạng SĐT như +84, khoảng trắng, dấu chấm/gạch):
+                // Giữ nguyên để backend tra cứu theo số điện thoại trong bảng quan_tri_vien.
+                const isPhonePattern = /^\+?[\d\s.\-()]+$/.test(value);
+                if (isPhonePattern) {
+                    identInput.value = value;
+                    return;
+                }
+
+                // Nếu nhập tên tài khoản chữ cái (không phải SĐT, chưa có @): tự nối @gmail.com như cũ
+                identInput.value = value.toLowerCase() + '@gmail.com';
             }
 
-            emailInput.addEventListener('blur', appendDefaultDomain);
+            identInput.addEventListener('blur', normalizeIdentifier);
+
             loginForm.addEventListener('submit', function() {
-                appendDefaultDomain();
+                normalizeIdentifier();
+                if (btnSubmit) {
+                    btnSubmit.disabled = true;
+                    btnSubmit.textContent = 'Đang đăng nhập...';
+                }
             });
         });
     </script>
