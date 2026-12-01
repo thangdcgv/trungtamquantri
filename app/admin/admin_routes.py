@@ -27,9 +27,26 @@ ROLE_RANKS: Dict[str, int] = {
 }
 
 ALLOWED_ADMIN_ROLES = ["admin", "system admin", "super admin"]
-DEPARTMENTS = ["KTSC", "KTLD", "KD", "CSKH", "KT", "GN", "ALL"]
-VALID_DEPARTMENTS = {'KTSC', 'KTLD', 'KD', 'CSKH', 'KT', 'GN', 'ALL'}
+DEPARTMENTS = ["KTSC", "KTLD", "KTDM", "KD", "GN", "CSKH", "KT", "ALL"]
+VALID_DEPARTMENTS = {"KTSC", "KTLD", "KTDM", "KD", "GN", "CSKH", "KT", "ALL"}
 
+CANONICAL_ROLES: Dict[str, str] = {
+    "user": "User",
+    "admin": "Admin",
+    "super admin": "Super Admin",
+    "system admin": "System Admin"
+}
+
+DEPT_LABELS: Dict[str, str] = {
+    "KTSC": "Kỹ thuật sửa chữa",
+    "KTLD": "Kỹ thuật lắp đặt",
+    "KTDM": "Kỹ thuật dọn máy",
+    "KD": "Kinh doanh",
+    "GN": "Giao nhận",
+    "CSKH": "Chăm sóc khách hàng",
+    "KT": "Kế toán",
+    "ALL": "Quản trị / Tất cả"
+}
 
 # ==========================================
 # JINJA FILTER FORMAT NGÀY GIỜ VIỆT NAM
@@ -69,9 +86,14 @@ def normalize_dept(dept_name: Optional[str]) -> str:
     if cleaned in VALID_DEPARTMENTS:
         return cleaned
     mapping = {
-        'GIAO NHAN': 'GN', 'GIAO NHẬN': 'GN', 'GN': 'GN',
-        'KE TOAN': 'KT', 'KẾ TOÁN': 'KT', 'KT': 'KT',
-        'TAT CA': 'ALL', 'TOAN BO': 'ALL', 'TẤT CẢ': 'ALL', 'TOÀN BỘ': 'ALL'
+        "KY THUAT SUA CHUA": "KTSC", "KỸ THUẬT SỬA CHỮA": "KTSC",
+        "KY THUAT LAP DAT": "KTLD", "KỸ THUẬT LẮP ĐẶT": "KTLD",
+        "KY THUAT DON MAY": "KTDM", "KỸ THUẬT DỌN MÁY": "KTDM", "DON MAY": "KTDM", "DỌN MÁY": "KTDM",
+        "KINH DOANH": "KD",
+        "GIAO NHAN": "GN", "GIAO NHẬN": "GN",
+        "CHAM SOC KHACH HANG": "CSKH", "CHĂM SÓC KHÁCH HÀNG": "CSKH",
+        "KE TOAN": "KT", "KẾ TOÁN": "KT",
+        "TAT CA": "ALL", "TOAN BO": "ALL", "TẤT CẢ": "ALL", "TOÀN BỘ": "ALL"
     }
     return mapping.get(cleaned, "KTSC")
 
@@ -140,12 +162,13 @@ async def list_users(request: Request, admin: dict = Depends(get_current_admin))
     try:
         if supabase_admin:
             def _fetch_users():
-                q = supabase_admin.table('quan_tri_vien').select('*')
-                if current_dept != "ALL":
-                    q = q.eq("department", current_dept)
-                return q.order('ho_ten').execute()
+                return supabase_admin.table('quan_tri_vien').select('*').order('ho_ten').execute()
             response = await run_in_threadpool(_fetch_users)
-            users = response.data if response and response.data else []
+            raw_users = response.data if response and response.data else []
+            for u in raw_users:
+                u["department"] = normalize_dept(u.get("department"))
+                if current_dept == "ALL" or u["department"] == current_dept:
+                    users.append(u)
     except Exception as e:
         logger.error(f"Error fetching users: {e}")
         error_msg = f"Lỗi tải danh sách: {str(e)}"
@@ -254,9 +277,11 @@ async def edit_user(
         target = res.data[0]
         target_auth_id = target["auth_id"]
         target_role = target["role"]
-        target_dept = target.get("department", "KTSC")
+        target_dept = normalize_dept(target.get("department"))
         old_email = target.get("email")
 
+        if admin["department"] != "ALL" and target_dept != admin["department"]:
+            raise Exception("Chỉ được chỉnh sửa tài khoản trong phòng ban của mình.")
         if not can_manage_target_role(admin["role_clean"], target_role):
             raise Exception(f"Không sửa được tài khoản cấp {target_role}.")
         if not can_manage_target_role(admin["role_clean"], role):
@@ -287,10 +312,12 @@ async def edit_user(
                 {"email": email_clean}
             )
 
+        role_canonical = CANONICAL_ROLES.get(role.strip().lower(), "User")
+
         update_payload = {
             "ho_ten": ho_ten.strip(),
             "email": email_clean,
-            "role": role.strip(),
+            "role": role_canonical,
             "department": dept_clean,
             "chuc_danh": chuc_danh.strip() if chuc_danh else None,
             "so_dien_thoai": so_dien_thoai.strip() if so_dien_thoai else None
@@ -313,6 +340,50 @@ async def edit_user(
 
     return RedirectResponse(url="/admin/users", status_code=303)
 
+@router.post("/users/update-role/{user_id}")
+async def update_user_role(
+    request: Request,
+    user_id: str,
+    role: str = Form(...),
+    admin: dict = Depends(get_current_admin)
+):
+    if not can_access('admin_users', admin):
+        request.session["error_message"] = "⛔ Bạn không có quyền phân quyền tài khoản!"
+        return RedirectResponse(url="/admin/users", status_code=303)
+
+    try:
+        res = await run_in_threadpool(
+            lambda: supabase_admin.table('quan_tri_vien')
+                .select('auth_id, role, department')
+                .eq("auth_id", user_id)
+                .execute()
+        )
+        if not res or not res.data:
+            raise Exception("Không tìm thấy tài khoản.")
+
+        target = res.data[0]
+        target_dept = normalize_dept(target.get("department"))
+
+        if admin["department"] != "ALL" and target_dept != admin["department"]:
+            raise Exception("Chỉ được phân quyền nhân sự trong phòng ban của mình.")
+        if not can_manage_target_role(admin["role_clean"], target.get("role", "user")):
+            raise Exception("Không đủ quyền thay đổi tài khoản cấp ngang hoặc cao hơn.")
+        if not can_manage_target_role(admin["role_clean"], role):
+            raise Exception(f"Không thể gán quyền {role}.")
+
+        role_canonical = CANONICAL_ROLES.get(role.strip().lower(), "User")
+        await run_in_threadpool(
+            lambda: supabase_admin.table('quan_tri_vien')
+                .update({"role": role_canonical})
+                .eq("auth_id", user_id)
+                .execute()
+        )
+        request.session["success_message"] = "✅ Đã cập nhật quyền hạn thành công!"
+    except Exception as e:
+        logger.error(f"UPDATE ROLE ERR: {e}")
+        request.session["error_message"] = str(e)
+
+    return RedirectResponse(url="/admin/users", status_code=303)
 
 @router.post("/users/delete/{user_id}")
 async def delete_user(
