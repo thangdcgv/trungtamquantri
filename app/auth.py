@@ -1,10 +1,10 @@
 import logging
+import re
 import uuid
 from pathlib import Path
 from typing import Optional, Dict, Any, Tuple
 from fastapi import APIRouter, Request, Form, status, HTTPException, Depends
 from fastapi.responses import HTMLResponse, RedirectResponse
-from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from config import supabase, supabase_admin
 from app.templates_config import templates
@@ -17,7 +17,7 @@ router = APIRouter(prefix="/auth", tags=["Auth"])
 # =========================================================
 APP_CODE = "CENTER"
 SUPER_ADMIN_ROLES = {"super admin", "system admin"}
-MIN_PASSWORD_LENGTH = 8  # ✅ Nâng từ 6 lên 8
+MIN_PASSWORD_LENGTH = 8
 
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATES_DIR = (
@@ -31,6 +31,12 @@ DEVICE_TYPE_MOBILE = "mobile"
 
 DEFAULT_REDIRECT_URL = "/"
 
+
+class AccountLookupError(Exception):
+    """Lỗi nghiệp vụ khi tra cứu tài khoản qua SĐT/Email."""
+    pass
+
+
 # =========================================================
 # HELPER FUNCTIONS
 # =========================================================
@@ -38,6 +44,63 @@ def render_template(request, name, context=None, status_code=200):
     return templates.TemplateResponse(
         request=request, name=name, context=context or {}, status_code=status_code
     )
+
+
+def normalize_phone(raw_phone: Optional[str]) -> str:
+    """Chuẩn hóa SĐT Việt Nam về dạng 0xxxxxxxxx (bỏ khoảng trắng, dấu chấm, gạch ngang, +84/84)."""
+    if not raw_phone:
+        return ""
+    cleaned = re.sub(r"[\s\.\-\(\)]", "", str(raw_phone).strip())
+    if cleaned.startswith("+84"):
+        cleaned = "0" + cleaned[3:]
+    elif cleaned.startswith("84") and len(cleaned) >= 10:
+        cleaned = "0" + cleaned[2:]
+    return cleaned
+
+
+async def resolve_login_email(identifier: str) -> str:
+    """
+    Phân giải thông tin đăng nhập (SĐT hoặc Email) thành Email liên kết với Supabase Auth:
+    - Nếu chứa '@': trả về email đã chuẩn hóa chữ thường.
+    - Nếu là SĐT: tra cứu trong bảng quan_tri_vien.
+    """
+    ident = str(identifier or "").strip()
+    if not ident:
+        raise AccountLookupError("Vui lòng nhập Số điện thoại hoặc Email.")
+
+    if "@" in ident:
+        return ident.lower()
+
+    phone_clean = normalize_phone(ident)
+    if not phone_clean.isdigit() or not (9 <= len(phone_clean) <= 11):
+        raise AccountLookupError("Số điện thoại không hợp lệ.")
+
+    # Tìm theo định dạng chuẩn 0xxxxxxxxx và dự phòng định dạng +84xxxxxxxxx
+    phone_candidates = [phone_clean]
+    if phone_clean.startswith("0"):
+        phone_candidates.append("+84" + phone_clean[1:])
+
+    def _query_by_phone():
+        return (
+            supabase_admin.table("quan_tri_vien")
+            .select("email, ho_ten, so_dien_thoai")
+            .in_("so_dien_thoai", phone_candidates)
+            .execute()
+        )
+
+    res = await run_in_threadpool(_query_by_phone)
+    records = res.data if res and res.data else []
+
+    if not records:
+        raise AccountLookupError("Số điện thoại chưa được liên kết với tài khoản nào.")
+    if len(records) > 1:
+        raise AccountLookupError("Số điện thoại đang trùng trên nhiều tài khoản. Vui lòng liên hệ Quản trị viên.")
+
+    linked_email = str(records[0].get("email") or "").strip().lower()
+    if not linked_email:
+        raise AccountLookupError("Tài khoản này chưa có email định danh để xác thực.")
+
+    return linked_email
 
 
 def is_valid_password(password: str) -> Tuple[bool, Optional[str]]:
@@ -64,6 +127,7 @@ def _is_auth_error(e: Exception) -> bool:
     ]
     return any(k in msg for k in auth_keywords)
 
+
 async def refresh_supabase_token_if_needed(request: Request) -> Optional[str]:
     """Kiểm tra và tự động gia hạn Access Token bằng Refresh Token nếu đã hết hạn."""
     access_token = request.session.get("access_token")
@@ -72,46 +136,48 @@ async def refresh_supabase_token_if_needed(request: Request) -> Optional[str]:
     if not access_token or not refresh_token:
         return access_token
 
-    def _check_and_refresh():
+    def _check_and_refresh() -> Tuple[Optional[str], Optional[str]]:
         try:
-            # 1. Thử xác thực access_token hiện tại với Supabase
             user_res = supabase.auth.get_user(access_token)
             if user_res and user_res.user:
-                return access_token
+                return access_token, refresh_token
         except Exception:
-            # 2. Nếu access_token hết hạn, thử dùng refresh_token để lấy cặp token mới
             try:
                 res = supabase.auth.refresh_session(refresh_token)
                 if res and res.session:
-                    # Cập nhật token mới vào session cookie
-                    request.session["access_token"] = res.session.access_token
-                    request.session["refresh_token"] = res.session.refresh_token
-                    logger.info("✅ Auto-refreshed Supabase Access Token successfully!")
-                    return res.session.access_token
+                    return res.session.access_token, res.session.refresh_token
             except Exception as refresh_err:
                 logger.error(f"❌ Refresh Token failed/expired: {refresh_err}")
-        return None
+        return None, None
 
-    return await run_in_threadpool(_check_and_refresh)
+    new_access, new_refresh = await run_in_threadpool(_check_and_refresh)
+    if new_access and new_access != access_token:
+        request.session["access_token"] = new_access
+        request.session["refresh_token"] = new_refresh
+        logger.info("✅ Auto-refreshed Supabase Access Token successfully!")
+    return new_access
+
 
 def extract_user_from_session(request: Request) -> Optional[Dict[str, Any]]:
     """Trích xuất và chuẩn hóa thông tin user từ request.session."""
     session = request.session
     user_id = session.get("user_id")
-    
+
     if not user_id:
         return None
 
-    # Trả về Dict thống nhất cho toàn bộ hệ thống
+    user_email = session.get("user_email") or session.get("email")
+
     return {
-        "auth_id": user_id,           # Map user_id sang auth_id để khớp với require_login & verify_active_session
+        "auth_id": user_id,
         "user_id": user_id,
         "session_token": session.get("session_token"),
-        "user_email": session.get("user_email"),
+        "email": user_email,
+        "user_email": user_email,
         "username": session.get("username"),
         "ho_ten": session.get("ho_ten"),
         "role": session.get("role"),
-        "department": session.get("department"),  # 👈 Đã được móc nối chính xác với /login
+        "department": session.get("department"),
         "device_type": session.get("device_type"),
         "access_token": session.get("access_token"),
         "refresh_token": session.get("refresh_token"),
@@ -119,7 +185,7 @@ def extract_user_from_session(request: Request) -> Optional[Dict[str, Any]]:
 
 
 async def verify_active_session(user_id: str, session_token: str) -> bool:
-    """Kiểm tra session còn hiệu lực. ✅ Fail-closed: DB lỗi → từ chối."""
+    """Kiểm tra session còn hiệu lực. Fail-closed: DB lỗi -> từ chối."""
     def _check():
         res = (
             supabase_admin.table("user_sessions")
@@ -131,20 +197,20 @@ async def verify_active_session(user_id: str, session_token: str) -> bool:
             .execute()
         )
         return bool(res and res.data)
+
     try:
         return await run_in_threadpool(_check)
     except Exception as e:
         logger.error(f"VERIFY SESSION DB ERROR: {e}")
-        return False  # ✅ Fail-closed — KHÔNG còn return True
+        return False
 
 
 async def require_login(request: Request) -> Dict[str, Any]:
-    """Dependency cho API JSON → trả 401."""
+    """Dependency cho API JSON -> trả 401."""
     user = extract_user_from_session(request)
     if not user:
         raise HTTPException(status_code=401, detail="Chưa đăng nhập hoặc phiên đã hết hạn.")
-    
-    # 💡 Kiểm tra & Tự động gia hạn Supabase Access Token ngầm
+
     await refresh_supabase_token_if_needed(request)
 
     if not await verify_active_session(user["auth_id"], user["session_token"]):
@@ -153,12 +219,11 @@ async def require_login(request: Request) -> Dict[str, Any]:
     return user
 
 
-# ✅ Thêm alias cho dễ import
 get_current_user = require_login
 
 
 async def get_current_user_or_redirect(request: Request) -> Optional[Dict[str, Any]]:
-    """Dependency cho trang HTML → trả None, route tự redirect."""
+    """Dependency cho trang HTML -> trả None, route tự redirect."""
     user = extract_user_from_session(request)
     if not user:
         return None
@@ -169,7 +234,7 @@ async def get_current_user_or_redirect(request: Request) -> Optional[Dict[str, A
 
 
 # =========================================================
-# 1. ĐĂNG NHẬP
+# 1. ĐĂNG NHẬP (HỖ TRỢ SỐ ĐIỆN THOẠI HOẶC EMAIL)
 # =========================================================
 @router.get("/login", response_class=HTMLResponse)
 async def login_page(request: Request):
@@ -178,16 +243,46 @@ async def login_page(request: Request):
             url=DEFAULT_REDIRECT_URL,
             status_code=status.HTTP_303_SEE_OTHER,
         )
-    return render_template(request, "auth/login.html", {"error": None})
+    return render_template(request, "auth/login.html", {"error": None, "identifier": "", "email": ""})
 
 
 @router.post("/login")
-async def login(request: Request, email: str = Form(...), password: str = Form(...)):
-    email_clean = email.strip().lower()
-    if not email_clean or not password:
-        return render_template(request, "auth/login.html", {"error": "Vui lòng nhập đầy đủ email và mật khẩu."}, status_code=400)
+async def login(
+    request: Request,
+    identifier: Optional[str] = Form(None),
+    email: Optional[str] = Form(None),
+    password: str = Form(...)
+):
+    raw_input = (identifier or email or "").strip()
+    if not raw_input or not password:
+        return render_template(
+            request,
+            "auth/login.html",
+            {"error": "Vui lòng nhập đầy đủ số điện thoại/email và mật khẩu.", "identifier": raw_input, "email": raw_input},
+            status_code=400
+        )
 
-    # BƯỚC 1: Xác thực Supabase — tách riêng để phân biệt lỗi
+    # BƯỚC 0: Phân giải SĐT -> Email liên kết (hoặc giữ nguyên Email)
+    try:
+        email_clean = await resolve_login_email(raw_input)
+    except AccountLookupError as ae:
+        logger.info(f"LOGIN LOOKUP FAILED: {raw_input} — {ae}")
+        return render_template(
+            request,
+            "auth/login.html",
+            {"error": str(ae), "identifier": raw_input, "email": raw_input},
+            status_code=401
+        )
+    except Exception as e:
+        logger.error(f"LOGIN LOOKUP SYSTEM ERROR: {e}", exc_info=True)
+        return render_template(
+            request,
+            "auth/login.html",
+            {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.", "identifier": raw_input, "email": raw_input},
+            status_code=503
+        )
+
+    # BƯỚC 1: Xác thực mật khẩu qua Supabase Auth
     try:
         response = await run_in_threadpool(
             supabase.auth.sign_in_with_password,
@@ -195,17 +290,32 @@ async def login(request: Request, email: str = Form(...), password: str = Form(.
         )
     except Exception as e:
         if _is_auth_error(e):
-            logger.info(f"LOGIN FAILED (sai thông tin): {email_clean} — {e}")
-            return render_template(request, "auth/login.html", {"error": "Email hoặc mật khẩu không chính xác."}, status_code=401)
+            logger.info(f"LOGIN FAILED (sai thông tin): {raw_input} ({email_clean}) — {e}")
+            return render_template(
+                request,
+                "auth/login.html",
+                {"error": "Số điện thoại/Email hoặc mật khẩu không chính xác.", "identifier": raw_input, "email": raw_input},
+                status_code=401
+            )
         logger.error(f"LOGIN SYSTEM ERROR (Supabase): {e}", exc_info=True)
-        return render_template(request, "auth/login.html", {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau."}, status_code=503)
+        return render_template(
+            request,
+            "auth/login.html",
+            {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.", "identifier": raw_input, "email": raw_input},
+            status_code=503
+        )
 
     if not response or not response.user:
-        return render_template(request, "auth/login.html", {"error": "Email hoặc mật khẩu không chính xác."}, status_code=401)
+        return render_template(
+            request,
+            "auth/login.html",
+            {"error": "Số điện thoại/Email hoặc mật khẩu không chính xác.", "identifier": raw_input, "email": raw_input},
+            status_code=401
+        )
 
     auth_id = str(response.user.id)
 
-    # BƯỚC 2: Lấy profile + đồng bộ session — lỗi ở đây KHÔNG phải sai mật khẩu
+    # BƯỚC 2: Lấy profile + đồng bộ session thiết bị
     try:
         def _fetch_profile():
             return (
@@ -225,8 +335,8 @@ async def login(request: Request, email: str = Form(...), password: str = Form(.
             info = user_record.data[0]
             username = info.get("username") or username
             ho_ten = info.get("ho_ten") or info.get("name") or ho_ten
-            role = str(info.get("role") or "user").strip().lower()  # ✅ Chuẩn hóa lower
-            department = "ALL" if role in SUPER_ADMIN_ROLES else str(info.get("department") or "KTSC").strip()
+            role = str(info.get("role") or "user").strip().lower()
+            department = "ALL" if role in SUPER_ADMIN_ROLES else str(info.get("department") or "KTSC").strip().upper()
 
         xff = request.headers.get("x-forwarded-for")
         client_ip = xff.split(",")[0].strip() if xff else (request.client.host if request.client else "Unknown")
@@ -260,11 +370,15 @@ async def login(request: Request, email: str = Form(...), password: str = Form(.
         kicked_count = await run_in_threadpool(_sync_db_session)
 
     except Exception as e:
-        # Lỗi DB sau khi xác thực thành công → báo hệ thống, KHÔNG báo sai mật khẩu
         logger.error(f"LOGIN SYSTEM ERROR (profile/session): {e}", exc_info=True)
-        return render_template(request, "auth/login.html", {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau."}, status_code=503)
+        return render_template(
+            request,
+            "auth/login.html",
+            {"error": "Hệ thống tạm thời gián đoạn, vui lòng thử lại sau.", "identifier": raw_input, "email": raw_input},
+            status_code=503
+        )
 
-    # BƯỚC 3: Lưu session (Đã bổ sung refresh_token)
+    # BƯỚC 3: Lưu session
     request.session.clear()
     request.session.update({
         "user_id": auth_id,
@@ -276,15 +390,14 @@ async def login(request: Request, email: str = Form(...), password: str = Form(.
         "department": department,
         "device_type": device_type,
         "access_token": response.session.access_token if response.session else None,
-        "refresh_token": response.session.refresh_token if response.session else None,  # 👈 BỔ SUNG DÒNG NÀY
+        "refresh_token": response.session.refresh_token if response.session else None,
     })
 
     if kicked_count:
         logger.info(f"User {auth_id} đăng nhập từ {device_type}, {kicked_count} thiết bị cùng loại bị đăng xuất.")
 
-    # ✅ Đã thêm status_code 303 See Other
     return RedirectResponse(
-        url=DEFAULT_REDIRECT_URL, 
+        url=DEFAULT_REDIRECT_URL,
         status_code=status.HTTP_303_SEE_OTHER
     )
 
@@ -315,7 +428,7 @@ async def logout(request: Request):
 
 
 # =========================================================
-# 3. ĐỔI MẬT KHẨU — ✅ Kiểm tra phiên bằng Depends
+# 3. ĐỔI MẬT KHẨU
 # =========================================================
 @router.get("/change-password", response_class=HTMLResponse)
 async def change_password_page(request: Request, user=Depends(get_current_user_or_redirect)):
@@ -344,10 +457,14 @@ async def change_password(
     if current_password == new_password:
         return render_template(request, "auth/change_password.html", {"error": "Mật khẩu mới không được giống mật khẩu hiện tại.", "success": None}, status_code=400)
 
+    user_email = user.get("email") or user.get("user_email")
+    if not user_email:
+        return render_template(request, "auth/change_password.html", {"error": "Không xác định được email định danh tài khoản.", "success": None}, status_code=400)
+
     try:
         test_login = await run_in_threadpool(
             supabase.auth.sign_in_with_password,
-            {"email": user["email"], "password": current_password},
+            {"email": user_email, "password": current_password},
         )
         if not test_login or not test_login.user or str(test_login.user.id) != str(user["auth_id"]):
             return render_template(request, "auth/change_password.html", {"error": "Mật khẩu hiện tại không chính xác.", "success": None}, status_code=401)
@@ -375,11 +492,12 @@ async def forgot_password_page(request: Request):
 
 @router.post("/forgot-password")
 async def forgot_password(request: Request, email: str = Form(...)):
-    email_clean = email.strip().lower()
-    if not email_clean:
-        return render_template(request, "auth/forgot_password.html", {"message": None, "error": "Vui lòng nhập email."}, status_code=400)
-    message = "Nếu email tồn tại, hướng dẫn khôi phục đã được gửi. Vui lòng kiểm tra hộp thư."
+    raw_input = email.strip()
+    if not raw_input:
+        return render_template(request, "auth/forgot_password.html", {"message": None, "error": "Vui lòng nhập email hoặc số điện thoại."}, status_code=400)
+    message = "Nếu tài khoản tồn tại, hướng dẫn khôi phục đã được gửi về email liên kết. Vui lòng kiểm tra hộp thư."
     try:
+        email_clean = await resolve_login_email(raw_input)
         base_url = str(request.base_url).rstrip("/")
         await run_in_threadpool(
             supabase.auth.reset_password_for_email,
