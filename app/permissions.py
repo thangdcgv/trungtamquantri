@@ -19,6 +19,7 @@ IS_CACHE_LOADED: bool = False
 LAST_CACHE_UPDATE: float = 0
 CACHE_TTL_SECONDS: int = 300  # 5 phút TTL
 
+STANDARD_DEPARTMENTS = ["KTSC", "KTLD", "KTDM", "KD", "GN", "CSKH", "KT", "ALL"]
 
 def load_permissions_cache(force: bool = False) -> None:
     """Nạp ma trận phân quyền từ CSDL vào RAM Cache."""
@@ -39,7 +40,7 @@ def load_permissions_cache(force: bool = False) -> None:
                     continue
                 
                 roles = {str(r).strip().lower() for r in (item.get("allowed_roles") or [])}
-                depts = {str(d).strip().upper() for d in (item.get("allowed_departments") or ["ALL"])}
+                depts = {str(d).strip().upper() for d in (item.get("allowed_departments") or [])}
                 
                 # 💡 Lưu dạng Dictionary chứa cả Roles và Departments
                 new_cache[page_key] = {
@@ -88,8 +89,8 @@ def can_access(page_key: str, user: Optional[dict]) -> bool:
         return False
 
     # 3. Kiểm tra Phạm vi Phòng Ban (Department Scope)
-    if user_role != "super admin" and "ALL" not in allowed_depts:
-        if user_dept not in allowed_depts:
+    if user_role not in ("super admin", "system admin"):
+        if not allowed_depts or user_dept not in allowed_depts:
             return False
 
     # 4. Kiểm tra Cấp bậc Vai trò (Role Level)
