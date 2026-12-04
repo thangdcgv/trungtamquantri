@@ -1,29 +1,29 @@
 {
   "id": "/?source=pwa-center",
-  "name": "DT Center — Trung tâm quản trị",
+  "name": "DT Center",
   "short_name": "CENTER",
-  "description": "Hệ thống quản trị và điều phối kỹ thuật Máy In Đại Thành",
+  "description": "Trung Tâm Quản Trị Máy In Đại Thành",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#0a0f1d",
-  "theme_color": "#0a0f1d",
+  "background_color": "#FFF537",
+  "theme_color": "#0b0f19",
   "icons": [
     {
-      "src": "/static/icons/icon-192.png?v=2",
+      "src": "/static/icons/icon-192.png?v=4",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/static/icons/icon-512.png?v=2",
+      "src": "/static/icons/icon-512.png?v=4",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/static/icons/icon-512.png?v=2",
+      "src": "/static/icons/icon-512.png?v=4",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
