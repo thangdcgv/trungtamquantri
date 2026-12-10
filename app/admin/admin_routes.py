@@ -324,7 +324,7 @@ async def edit_user(
             "role": role_canonical,
             "department": dept_clean,
             "chuc_danh": chuc_danh.strip() if chuc_danh else None,
-            "so_dien_thoai": so_dien_thoai.strip() if so_dien_thoai else None
+            "so_dien_thoai": so_dien_thoai.strip() if so_dien_thoai else None,
             "base_username": base_username_clean
         }
         if username and username.strip():
