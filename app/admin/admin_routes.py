@@ -193,6 +193,7 @@ async def add_user(
     request: Request,
     ho_ten: str = Form(...),
     username: Optional[str] = Form(None),
+    base_username: Optional[str] = Form(None),
     email: str = Form(...),
     password: str = Form(...),
     chuc_danh: Optional[str] = Form(None),
@@ -207,6 +208,7 @@ async def add_user(
     try:
         email_clean = email.strip().lower()
         username_clean = username.strip() if username and username.strip() else email_clean.split("@")[0]
+        base_username_clean = (base_username or "").strip().lstrip("@") or None
 
         dept_clean = normalize_dept(department)
         if admin["department"] != "ALL" and dept_clean != admin["department"] and admin["role_clean"] == "admin":
@@ -229,6 +231,7 @@ async def add_user(
         insert_payload = {
             "auth_id": auth_id,
             "username": username_clean,
+            "base_username": base_username_clean,
             "email": email_clean,
             "ho_ten": ho_ten.strip(),
             "chuc_danh": chuc_danh.strip() if chuc_danh else None,
@@ -253,6 +256,7 @@ async def edit_user(
     ho_ten: str = Form(...),
     email: Optional[str] = Form(None),
     username: Optional[str] = Form(None),
+    base_username: Optional[str] = Form(None),
     role: str = Form("User"),
     department: str = Form("KTSC"),
     chuc_danh: Optional[str] = Form(None),
@@ -313,7 +317,7 @@ async def edit_user(
             )
 
         role_canonical = CANONICAL_ROLES.get(role.strip().lower(), "User")
-
+        base_username_clean = (base_username or "").strip().lstrip("@") or None
         update_payload = {
             "ho_ten": ho_ten.strip(),
             "email": email_clean,
@@ -321,6 +325,7 @@ async def edit_user(
             "department": dept_clean,
             "chuc_danh": chuc_danh.strip() if chuc_danh else None,
             "so_dien_thoai": so_dien_thoai.strip() if so_dien_thoai else None
+            "base_username": base_username_clean
         }
         if username and username.strip():
             update_payload["username"] = username.strip()
@@ -331,6 +336,8 @@ async def edit_user(
                 .eq("auth_id", user_id)
                 .execute()
         )
+        if str(user_id) == str(admin["auth_id"]):
+            request.session["base_username"] = base_username_clean or ""
 
         request.session["success_message"] = "✅ Đã cập nhật tài khoản thành công!"
 
