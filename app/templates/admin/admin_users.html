@@ -195,13 +195,18 @@
                             {% endif %}
 
                             {% if can_see %}
-                            <tr class="user-row" data-search="{{ (u.ho_ten or '')|lower }} {{ (u.username or '')|lower }} {{ (u.email or '')|lower }}" data-dept="{{ u_dept }}">
+                            <tr class="user-row" data-search="{{ (u.ho_ten or '')|lower }} {{ (u.username or '')|lower }} {{ (u.base_username or '')|lower }} {{ (u.email or '')|lower }}" data-dept="{{ u_dept }}">
                                 <td>
                                     <div class="user-profile-meta">
                                         <div class="avatar-circle">{{ (u.ho_ten[:1]|upper) if u.ho_ten else 'U' }}</div>
                                         <div>
                                             <div class="user-name">{{ u.ho_ten or 'Chưa cập nhật' }}</div>
-                                            <div class="user-handle">@{{ u.username }}</div>
+                                            <div class="user-handle">
+                                                @{{ u.username }}
+                                                {% if u.base_username %}
+                                                <span style="margin-left:6px; padding:1px 6px; border-radius:5px; background:rgba(56,189,248,0.14); color:#38bdf8; border:1px solid rgba(56,189,248,0.28); font-size:0.72rem; font-weight:600;">Base: @{{ u.base_username }}</span>
+                                                {% endif %}
+                                            </div>
                                         </div>
                                     </div>
                                 </td>
@@ -288,7 +293,7 @@
                         <label class="field-label">Số điện thoại</label>
                         <input type="text" name="so_dien_thoai" class="input-control">
                     </div>
-                    <div class="form-field-full">
+                    <div class="form-field-half">
                         <label class="field-label">Phòng ban</label>
                         <select name="department" id="add_department" class="input-control">
 							<option value="KTSC" {% if current_dept == 'KTSC' %}selected{% endif %}>Kỹ thuật sửa chữa (KTSC)</option>
@@ -302,6 +307,10 @@
 							<option value="ALL" {% if current_dept == 'ALL' %}selected{% endif %}>Quản trị hệ thống (ALL)</option>
 							{% endif %}
 						</select>
+                    </div>
+                    <div class="form-field-half">
+                        <label class="field-label">Username Base.vn (tùy chọn)</label>
+                        <input type="text" name="base_username" id="add_base_username" class="input-control" placeholder="VD: tuannguyen94 (không cần @)">
                     </div>
                 </div>
             </div>
@@ -373,6 +382,10 @@
 							{% endif %}
 						</select>
                     </div>
+					<div class="form-field-full">
+                        <label class="field-label">Username Base.vn (đồng bộ Workflow — không cần dấu @)</label>
+                        <input type="text" id="edit_base_username" name="base_username" class="input-control" placeholder="VD: tuannguyen94 — để trống nếu dùng mặc định hệ thống">
+                    </div>
                 </div>
             </div>
             <div class="modal-footer">
@@ -423,6 +436,7 @@ function openEditModalFromBtn(btn) {
         document.getElementById('edit_so_dien_thoai').value = userData.so_dien_thoai || '';
         document.getElementById('edit_role').value = roleMap[rawRole] || 'User';
 		document.getElementById('edit_department').value = (userData.department || 'KTSC').toString().trim().toUpperCase();
+        document.getElementById('edit_base_username').value = userData.base_username || '';
         
         openModal('editModal');
     } catch (e) {
