@@ -116,11 +116,11 @@ async def save_permissions(
             final_roles_set.add("System Admin")
 
             # b. Xử lý danh sách Phòng Ban (allowed_departments)
-            raw_depts = item.allowed_departments if item.allowed_departments is not None else (db_item.get("allowed_departments") or ["ALL"])
+            if item.allowed_departments is None:
+                raw_depts = db_item.get("allowed_departments") or []
+            else:
+                raw_depts = item.allowed_departments
             clean_depts = list({str(d).strip().upper() for d in raw_depts if str(d).strip()})
-            if not clean_depts:
-                clean_depts = ["ALL"]
-
             # c. Đóng gói payload cập nhật đầy đủ các cột NOT NULL
             cleaned_updates.append({
                 "id": db_item["id"],
