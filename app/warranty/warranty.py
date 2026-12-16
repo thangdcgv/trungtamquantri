@@ -7,10 +7,9 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth import require_login
-from app.permissions import can_access,can_modify_warranty_record, parse_int
+from app.permissions import can_access,can_modify_warranty_record, parse_int,ROLE_LEVELS
 from app.templates_config import templates
 from config import supabase
-from app.permissions import can_access, ROLE_LEVELS
 from config import supabase_admin
 from starlette.concurrency import run_in_threadpool
 
@@ -329,10 +328,11 @@ async def get_warranty_list(
 
         items_data = records_res.data or []
         
-        # 5. GẮN CỜ PHÂN QUYỀN TRỰC TIẾP CHO TỪNG BẢN GHI (DÙNG CHO THAO TÁC XÓA/SỬA Ở JINJA2)
+        # 5. GẮN CỜ PHÂN QUYỀN TRỰC TIẾP CHO TỪNG BẢN GHI (KHỚP 100% VỚI API UPDATE & DELETE)
         for item in items_data:
-            item["can_delete"] = can_modify_warranty_record(current_user, item)
-            item["can_edit"] = can_access('warranty_list', current_user)
+            can_mod = can_modify_warranty_record(current_user, item)
+            item["can_edit"] = can_mod
+            item["can_delete"] = can_mod
 
         total_count = records_res.count or 0
         total_pages = max(1, (total_count + page_size - 1) // page_size)
@@ -519,7 +519,9 @@ async def update_warranty_record(
         )
         if not old_res.data:
             msg = "Không tìm thấy phiếu bảo hành để cập nhật"
-            return JSONResponse(status_code=404, content={"success": False, "message": msg}) if is_json_request else HTTPException(404, msg)
+            if is_json_request:
+                return JSONResponse(status_code=404, content={"success": False, "message": msg})
+            raise HTTPException(status_code=404, detail=msg)
         
         old_data = old_res.data[0]
 
@@ -673,19 +675,17 @@ def delete_warranty_record(
         return JSONResponse(status_code=403, content={"success": False, "message": "Không có quyền thực hiện!"})
 
     try:
-        old_res = supabase.table("warranty_records").select("staff_name").eq("id", warranty_id).execute()
+        old_res = supabase_admin.table("warranty_records").select("*").eq("id", warranty_id).execute()
         if not old_res.data:
             return JSONResponse(status_code=404, content={"success": False, "message": "Không tìm thấy phiếu bảo hành!"})
 
-        staff_display = get_staff_display_name(current_user)
-        user_role = str(current_user.get("role", "")).strip().lower()
-        is_admin = user_role in ["admin", "super admin", "system admin"]
-        is_owner = str(old_res.data[0].get("staff_name", "")).strip().lower() == staff_display.strip().lower()
+        if not can_modify_warranty_record(current_user, old_res.data[0]):
+            return JSONResponse(
+                status_code=403,
+                content={"success": False, "message": "⛔ Bạn chỉ được xóa phiếu do mình hoặc người cùng phòng ban tạo!"}
+            )
 
-        if not (is_admin or is_owner):
-            return JSONResponse(status_code=403, content={"success": False, "message": "Bạn không có quyền xóa phiếu của người khác!"})
-
-        res = supabase.table("warranty_records").delete().eq("id", warranty_id).execute()
+        res = supabase_admin.table("warranty_records").delete().eq("id", warranty_id).execute()
         if res.data:
             return {"success": True, "message": "Xóa phiếu bảo hành thành công"}
             
