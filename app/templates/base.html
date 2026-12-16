@@ -464,11 +464,16 @@
     </main>
 
     <!-- Bottom Navigation Bar Compact -->
+    <!-- Bottom Navigation Bar Compact -->
+    {% set _u = current_user if (current_user is defined and current_user) else (user if (user is defined and user) else none) %}
+    {% set _cur_path = request.url.path if (request is defined and request and request.url is defined) else '' %}
+
+    {% if _u %}
     <nav class="bottom-nav">
 
         <!-- 2. App Chấm Công Lắp Đặt Nội Bộ -->
-        {% if current_user and (current_user.get('role') in ['admin', 'super admin', 'system admin'] or current_user.get('department') in ['KT', 'GN', 'KTLD']) %}
-        <a href="/cham-cong/form" class="nav-item {% if request is defined and '/cham-cong' in request.path %}active{% endif %}">
+        {% if can_access('cham_cong_form', _u) or can_access('danh_sach_cham_cong', _u) %}
+        <a href="/cham-cong/form" class="nav-item {% if '/cham-cong' in _cur_path %}active{% endif %}">
             <svg viewBox="0 0 24 24">
                 <circle cx="12" cy="12" r="10"></circle>
                 <polyline points="12 6 12 12 16 14"></polyline>
@@ -476,15 +481,19 @@
             <span>Chấm công</span>
         </a>
         {% endif %}
+
         <!-- 3. App Bảo Hành Nội Bộ -->
-        <a href="/warranty/list" class="nav-item {% if '/warranty' in request.url.path %}active{% endif %}">
+        {% if can_access('warranty_list', _u) %}
+        <a href="/warranty/list" class="nav-item {% if '/warranty' in _cur_path %}active{% endif %}">
             <svg viewBox="0 0 24 24">
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
             </svg>
             <span>Bảo hành</span>
         </a>
+        {% endif %}
+
         <!-- 4. Điều hướng tới Thư Viện Máy In -->
-        {% if current_user and (user_role in ['admin', 'super admin', 'system admin'] or user_dept in ['KT', 'KD' ,'GN']) %}
+        {% if can_access('printer_guide', _u) %}
         <a href="https://printer-guide.onrender.com" target="_blank" rel="noopener noreferrer" class="nav-item">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
@@ -493,12 +502,10 @@
             <span>Thư viện</span>
         </a>
         {% endif %}
-        <!-- Quản Lý Nhập Xuất Key -->
-        {% set user_dept = (current_user.get('department') or '')|upper|trim %}
-        {% set user_role = (current_user.get('role') or '')|lower|trim %}
 
-        {% if current_user and (user_role in ['admin', 'super admin', 'system admin'] or user_dept in ['KTSC', 'KTLD']) %}
-        <a href="/admin/quan-ly-key" class="nav-item {% if request is defined and request.path.startswith('/admin/quan-ly-key') %}active{% endif %}">
+        <!-- Quản Lý Nhập Xuất Key -->
+        {% if can_access('quan_ly_key', _u) %}
+        <a href="/admin/quan-ly-key" class="nav-item {% if _cur_path.startswith('/admin/quan-ly-key') %}active{% endif %}">
             <svg viewBox="0 0 24 24">
                 <circle cx="7.5" cy="15.5" r="3.5"></circle>
                 <path d="M10 13l10-10 2.5 2.5-2 2 1.5 1.5-2 2-2-2-2.5 2.5"></path>
@@ -506,9 +513,10 @@
             <span>Quản lý Key</span>
         </a>
         {% endif %}
+
         <!-- Nhập Hàng / Kiểm Kê Seri -->
-        {% if current_user and (user_role in ['admin', 'super admin', 'system admin'] or user_dept in ['KTSC', 'KTLD', 'GN', 'KT']) %}
-        <a href="/inventory/scan" class="nav-item {% if request is defined and request.path.startswith('/inventory') %}active{% endif %}">
+        {% if can_access('inventory_scan', _u) %}
+        <a href="/inventory/scan" class="nav-item {% if _cur_path.startswith('/inventory') %}active{% endif %}">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path>
                 <path d="m3.3 7 8.7 5 8.7-5"></path>
@@ -517,7 +525,9 @@
             <span>Nhập hàng</span>
         </a>
         {% endif %}
+
     </nav>
+    {% endif %}
 
     <!-- Thư viện Bootstrap 5 JS (bao gồm Popper.js) -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
