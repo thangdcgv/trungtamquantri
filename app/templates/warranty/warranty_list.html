@@ -105,7 +105,9 @@
 
 {% block content %}
 <div class="min-h-screen bg-slate-950 text-slate-100 py-6 px-4 sm:px-6 lg:px-8 space-y-6">
-
+	{% set _u = current_user if (current_user is defined and current_user) else (user if (user is defined and user) else {}) %}
+	{% set _can_create_warranty = can_access('warranty_list', _u) %}
+	{% set _can_manage_printer = can_access('list_printer', _u) %}
     <!-- TOP HEADER & ACTION BAR -->
     <div class="bg-slate-900/90 backdrop-blur-md p-5 rounded-2xl border border-slate-800 shadow-xl flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div class="flex items-center gap-4">
@@ -125,7 +127,7 @@
         
         <div class="flex items-center gap-2.5 w-full lg:w-auto">
             <!-- Nút Cấu Hình Bảo Hành -->
-            {% if can_access('warranty_policy', current_user) %}            
+            {% if can_access('warranty_policy', _u) %}            
             <a href="/admin/chinh-sach-bao-hanh" 
                class="flex-1 lg:flex-initial inline-flex items-center justify-center gap-2 bg-purple-600 hover:bg-purple-500 text-white font-semibold px-4 py-2.5 rounded-xl text-xs transition border border-purple-500 shadow-lg shadow-purple-600/30 active:scale-[0.98] cursor-pointer"
                title="Cấu hình chính sách bảo hành hệ thống">
@@ -135,7 +137,7 @@
             {% endif %}
 
             <!-- Nút điều hướng Danh Sách Máy In -->
-            {% if can_access('list_printer', current_user) %}
+            {% if _can_manage_printer %}
             <a href="/warranty/danh-sach-may-in" 
                class="flex-1 lg:flex-initial inline-flex items-center justify-center gap-2 bg-emerald-600/10 hover:bg-emerald-600/20 text-emerald-300 hover:text-emerald-200 font-semibold px-4 py-2.5 rounded-xl text-xs transition border border-emerald-500/30 shadow-lg shadow-emerald-950/30 active:scale-[0.98] cursor-pointer"
                title="Quản lý danh sách máy in">
@@ -144,6 +146,7 @@
             </a>
             {% endif %}
 
+            {% if _can_create_warranty %}
             <!-- Nút Thêm Hàng Mới -->
             <button type="button" onclick="addInlineRow()" 
                     class="flex-1 lg:flex-initial inline-flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-4 py-2.5 rounded-xl text-xs transition border border-indigo-500 shadow-lg shadow-indigo-600/30 active:scale-[0.98] cursor-pointer">
@@ -157,6 +160,7 @@
                 <i class="fa-solid fa-floppy-disk"></i>
                 <span>Lưu Tất Cả (<span id="newRowCount">0</span>)</span>
             </button>
+            {% endif %}
         </div>
     </div>
 
@@ -263,14 +267,15 @@
                 </thead>
                 <tbody id="warrantyTbody" class="divide-y divide-slate-800/60 text-slate-300">
                    {% if items %}
-                        {% set session_user = request.session.get('user') %}
+                        {% set session_user = request.session.get('user') if (request is defined and request) else none %}
                         {% set user_dict = session_user if session_user is mapping else {} %}
                         
-                        {% set s_hoten = (request.session.get('ho_ten') or user_dict.get('ho_ten') or current_user.get('ho_ten') or '') | string | lower | trim %}
-                        {% set s_display = (request.session.get('display_name') or user_dict.get('display_name') or current_user.get('display_name') or '') | string | lower | trim %}
-                        {% set s_username = (request.session.get('username') or user_dict.get('username') or current_user.get('username') or '') | string | lower | trim %}
+                        {% set s_hoten = (user_dict.get('ho_ten') or _u.get('ho_ten') or '') | string | lower | trim %}
+                        {% set s_display = (user_dict.get('display_name') or _u.get('display_name') or '') | string | lower | trim %}
+                        {% set s_username = (user_dict.get('username') or _u.get('username') or '') | string | lower | trim %}
+                        {% set s_role = (_u.get('role') or user_dict.get('role') or '') | string | lower | replace('_', ' ') | trim %}
 
-                        {% set is_admin_or_manager = can_access('warranty_policy', current_user) %}
+                        {% set is_super_or_sys = s_role in ['super admin', 'system admin'] %}
 
                         {% for item in items %}
                             {% if item.staff_name is mapping %}
@@ -285,9 +290,9 @@
                                 db_staff == s_username
                             ) %}
                             
-                            <!-- Ưu tiên dùng cờ do Backend trả về (nếu có), fallback về logic Jinja2 -->
-                            {% set can_edit = item.can_edit if item.can_edit is defined else can_access('warranty_list', current_user) %}
-                            {% set can_delete = item.can_delete if item.can_delete is defined else (is_author or is_admin_or_manager) %}
+                            <!-- Ưu tiên cờ do Backend (can_modify_warranty_record) trả về -->
+                            {% set can_edit = item.can_edit if item.can_edit is defined else (is_super_or_sys or is_author or can_access('installation_warranty_edit', _u)) %}
+                            {% set can_delete = item.can_delete if item.can_delete is defined else (is_super_or_sys or is_author or can_access('installation_warranty_delete', _u)) %}
 
                         <tr class="hover:bg-slate-800/40 transition border-b border-slate-800/60" 
                             id="row-{{ item.id }}" 
@@ -503,7 +508,7 @@
                    {% else %}
                         <tr id="emptyRow">
                             <td colspan="7" class="py-12 text-center text-slate-500">
-                                Chưa có dữ liệu. Bấm <b>+ Thêm Hàng Mới</b> để tạo phiếu bảo hành.
+                                Chưa có dữ liệu.{% if _can_create_warranty %} Bấm <b>+ Thêm Hàng Mới</b> để tạo phiếu bảo hành.{% endif %}
                             </td>
                         </tr>
                    {% endif %}
@@ -587,7 +592,7 @@
         <!-- 6. Ngày mua -->
         <td class="py-2.5 px-3 align-middle space-y-1 min-w-[145px]">
             <div class="text-slate-400 font-medium text-[11px] flex items-center gap-1">
-                <i class="fa-solid fa-user-circle text-indigo-400"></i> {{ current_user.get('ho_ten') or current_user.get('username') or 'Tôi' }}
+                <i class="fa-solid fa-user-circle text-indigo-400"></i> {{ _u.get('ho_ten') or _u.get('username') or 'Tôi' }}
             </div>
             <input type="date" class="row-date w-full bg-slate-950 border border-slate-700 rounded px-1 py-0.5 text-slate-200 text-[11px] font-mono outline-none focus:border-indigo-500 [color-scheme:dark]">
         </td>
