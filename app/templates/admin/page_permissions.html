@@ -22,7 +22,7 @@
     'GN': 'Giao nhận',
     'CSKH': 'Chăm sóc khách hàng',
     'KT': 'Kế toán',
-    'ALL': 'Quản trị / Tất cả'
+    'ALL': 'Tất cả công ty'
 } %}
 
 {% set current_user_role = (current_user.get('role_clean') or current_user.get('role') or '') | string | lower | trim %}
@@ -174,9 +174,43 @@ function toggleColumnRoles(headerEl) {
 }
 
 // Lưu Cấu Hình Phân Quyền (Roles + 8 Phòng Ban Chuẩn)
+// Lưu Cấu Hình Phân Quyền (Roles + 8 Phòng Ban Chuẩn)
 async function savePermissions() {
     const rows = document.querySelectorAll('#permTable tbody tr[data-id]');
     if (!rows.length) return;
+
+    const payload = [];
+    const missingDeptPages = [];
+
+    rows.forEach(tr => {
+        const id = tr.dataset.id;
+        const pageName = tr.querySelector('td:first-child div:first-child')?.innerText.trim() || id;
+
+        // 1. Quét danh sách Roles được tick (giữ nguyên Title Case chuẩn)
+        const checkedRoles = Array.from(tr.querySelectorAll('.perm-checkbox:checked')).map(cb => cb.value.trim());
+
+        // 2. Quét danh sách Phòng Ban được tick (8 mã chuẩn viết hoa)
+        const checkedDepts = Array.from(tr.querySelectorAll('.dept-checkbox:checked')).map(cb => cb.value.trim().toUpperCase());
+
+        // Cảnh báo nếu đã chọn Role (User/Admin/Super Admin) nhưng chưa chọn Phòng ban nào
+        const hasNonSysRole = checkedRoles.some(r => r.toLowerCase() !== 'system admin');
+        if (hasNonSysRole && checkedDepts.length === 0) {
+            missingDeptPages.push(pageName);
+        }
+
+        payload.push({
+            id: id,
+            allowed_roles: checkedRoles,
+            allowed_departments: checkedDepts
+        });
+    });
+
+    if (missingDeptPages.length > 0) {
+        const ok = confirm(
+            `⚠️ Các trang sau đang chọn Role nhưng CHƯA chọn Phòng ban nào (chỉ System Admin mới truy cập được):\n- ${missingDeptPages.join('\n- ')}\n\nBạn vẫn muốn lưu?`
+        );
+        if (!ok) return;
+    }
 
     const btn = document.getElementById('btnSavePerms');
     const icon = document.getElementById('btnSaveIcon');
@@ -186,31 +220,13 @@ async function savePermissions() {
     icon.className = 'fa-solid fa-spinner fa-spin text-emerald-200';
     text.innerText = 'Đang lưu...';
 
-    const payload = [];
-
-    rows.forEach(tr => {
-        const id = tr.dataset.id;
-        
-        // 1. Quét danh sách Roles được tick (giữ nguyên Title Case chuẩn)
-        const checkedRoles = Array.from(tr.querySelectorAll('.perm-checkbox:checked')).map(cb => cb.value.trim());
-        
-        // 2. Quét danh sách Phòng Ban được tick (8 mã chuẩn viết hoa)
-        const checkedDepts = Array.from(tr.querySelectorAll('.dept-checkbox:checked')).map(cb => cb.value.trim().toUpperCase());
-
-        payload.push({ 
-            id: id, 
-            allowed_roles: checkedRoles,
-            allowed_departments: checkedDepts
-        });
-    });
-
     try {
         const res = await fetch('/admin/phan-quyen/save', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
-        
+
         const json = await res.json();
         if (res.ok && json.success) {
             alert('✅ ' + (json.message || 'Lưu cấu hình phân quyền thành công!'));
